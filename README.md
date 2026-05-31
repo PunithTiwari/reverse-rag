@@ -175,6 +175,10 @@ Before any query leaves the machine, a SHA3-256 commitment proof verifies that t
 
 This is an active research and implementation project. Contributions in the areas of ZKP scheme upgrades (Bulletproofs, SNARK integration), formal ε-δ DP proofs, and TPM vendor-specific adapters are especially welcome.
 
+## 👤 Developer Journey
+
+This project is also part of a broader transition from telecom solution architecture into privacy-first AI engineering. Read the background in [JOURNEY.md](JOURNEY.md).
+
 ---
 
 ## ⚠️ Disclaimer
