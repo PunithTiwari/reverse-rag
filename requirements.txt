@@ -1,0 +1,60 @@
+# ============================================================
+# Reverse-RAG: Extreme-Privacy RAG Pipeline
+# Requirements File
+# Python 3.10+
+# ============================================================
+
+# ── Core ML / Embeddings ─────────────────────────────────────
+torch>=2.1.0
+sentence-transformers>=2.6.0
+transformers>=4.38.0
+numpy>=1.26.0
+
+# ── Differential Privacy ─────────────────────────────────────
+opacus>=1.4.0                 # PyTorch DP training (Laplace/Gaussian accountant)
+
+# ── Cryptography ─────────────────────────────────────────────
+cryptography>=42.0.0          # AES-GCM, HKDF, X25519
+pycparser>=2.21               # Required by cffi / cryptography
+
+# ── Vector Database ──────────────────────────────────────────
+chromadb>=0.4.22              # Primary local vector store
+faiss-cpu>=1.7.4              # Fallback / high-performance retrieval
+
+# ── LLM Orchestration ────────────────────────────────────────
+llama-index>=0.10.0           # RAG orchestration framework
+llama-index-llms-ollama>=0.1.0
+llama-index-embeddings-huggingface>=0.2.0
+openai>=1.12.0                # Optional: OpenAI API adapter
+
+# ── Data Processing ──────────────────────────────────────────
+pydantic>=2.6.0               # Data models and validation
+python-dotenv>=1.0.0          # Environment variable management
+tiktoken>=0.6.0               # Token counting utilities
+pypdf>=4.1.0                  # PDF document ingestion
+python-docx>=1.1.0            # Word document ingestion
+
+# ── TPM / Hardware Security ──────────────────────────────────
+# tpm2-pytss>=2.2.0           # TPM2 Python bindings (Linux only — install manually)
+# Note: Install tpm2-tools OS package first:
+#   Ubuntu/Debian: sudo apt install tpm2-tools
+#   Fedora/RHEL:   sudo dnf install tpm2-tools
+#   macOS:         brew install tpm2-tools (limited support)
+
+# ── Logging / Observability ──────────────────────────────────
+structlog>=24.1.0             # Structured JSON logging
+rich>=13.7.0                  # Terminal output formatting
+
+# ── Testing ──────────────────────────────────────────────────
+pytest>=8.0.0
+pytest-asyncio>=0.23.0
+pytest-cov>=4.1.0
+hypothesis>=6.98.0            # Property-based testing for DP guarantees
+
+# ── Type Checking ────────────────────────────────────────────
+mypy>=1.8.0
+types-cryptography>=3.3.23
+
+# ── Optional: Ollama Local LLM ───────────────────────────────
+# ollama>=0.1.7               # Local LLM runtime (install separately)
+# See: https://ollama.ai/download
