@@ -1,31 +1,33 @@
 """
 src/zkp/pii_verifier.py
 ========================
-Pre-flight PII absence verification with cryptographic proof.
+Pre-send PII pattern check with a hash commitment for the audit log.
 
 The Role of This Module in the Pipeline
 ----------------------------------------
 Just before any payload is sent to an external LLM API, this module:
 
 1. Scans the payload for known PII patterns (residual PII after masking)
-2. Generates a commitment to the clean payload as a proof of privacy
+2. Generates a hash commitment to the payload if no pattern matches
 3. Stores the commitment in the audit log
-4. Returns a signed clearance token OR raises a PrivacyViolation exception
+4. Returns a clearance record OR raises a PrivacyViolationError
 
-This creates a verifiable audit trail:
-  "On [timestamp], payload [hash] was verified as PII-free before external dispatch"
+This creates an audit record:
+  "On [timestamp], payload [hash] matched none of the patterns before dispatch"
 
-The commitment scheme means:
-  - The proof is stored without revealing the payload content
-  - At audit time, the payload can be produced to verify the commitment
-  - Any tampering with the logged commitment is detectable
+What the record does and does not show:
+  - The payload content is not stored, only hashes of it
+  - A payload produced later can be compared with the logged hash
+  - It is not a zero-knowledge proof and does not prove that no PII was missed
+  - The log is not signed or chained, so edits to it are not detectable
 
 Residual PII Risk
 -----------------
 The masking engine may miss novel PII patterns (new formats, obfuscated data).
-This verifier provides a second, independent check using a stricter pattern set.
-It is designed to be paranoid — false positives (blocking clean data) are
-preferred over false negatives (allowing PII through).
+This verifier is a second check with its own seven patterns. It does not look
+for names, phone numbers or addresses, so it will not catch those if the
+masking misses them. It also matches phrases such as "SSN" and "date of birth"
+after the values are masked, so some safe prompts are blocked.
 """
 
 from __future__ import annotations
@@ -44,8 +46,8 @@ logger = logging.getLogger(__name__)
 
 
 # ── PII Verification Patterns ────────────────────────────────────────────────
-# These are intentionally stricter than the masking engine patterns.
-# Any match here triggers a block — this is the last line of defence.
+# A smaller set than the masking engine's, plus three phrase patterns.
+# Any match here triggers a block in strict mode.
 
 _VERIFICATION_PATTERNS = [
     # Structural PII — high confidence
@@ -91,12 +93,12 @@ class PrivacyViolationError(Exception):
 @dataclass
 class VerifiedClearance:
     """
-    A cryptographic clearance token proving a payload is PII-free.
+    A record that a payload matched none of the PII patterns. It is not signed.
 
     Attributes
     ----------
     payload_hash    : SHA-256 of the cleared payload
-    commitment      : ZK commitment to the payload (for audit)
+    commitment      : Hash commitment to the payload (for audit)
     timestamp       : Unix time of clearance
     session_id      : Pipeline session identifier
     patterns_checked: Count of patterns that were verified against
@@ -123,14 +125,14 @@ class VerifiedClearance:
 
 class PIIVerifier:
     """
-    Pre-flight PII absence verification with ZK commitment proof.
+    Pre-send PII pattern check with a hash commitment.
 
     Usage
     -----
     >>> verifier = PIIVerifier(session_id="session_abc123")
     >>> clearance = verifier.verify_and_clear(b"What are the payment terms?")
     >>> # clearance.commitment can be stored in audit log
-    >>> # Now safe to send payload to external LLM API
+    >>> # No known pattern matched. This does not prove the payload has no PII.
 
     On PII detection:
     >>> verifier.verify_and_clear(b"SSN: 123-45-6789")
@@ -182,7 +184,7 @@ class PIIVerifier:
         label: str = "",
     ) -> VerifiedClearance:
         """
-        Verify a payload is PII-free and generate a ZK commitment proof.
+        Scan a payload for PII patterns and commit to it if none match.
 
         Parameters
         ----------
@@ -261,7 +263,7 @@ class PIIVerifier:
         """
         Export audit log as JSON string (optionally write to file).
 
-        The audit log contains no PII — only hashes and commitments.
+        The audit log holds hashes, commitments and pattern names, not the payload.
         """
         log_json = json.dumps(self._audit_log, indent=2, default=str)
         if path:

@@ -5,10 +5,10 @@ Rule-based sensitivity tier classification with configurable PII pattern scoring
 
 Sensitivity Tiers
 -----------------
-  TIER 1 - PUBLIC       : No known PII. Minimal obfuscation.
+  TIER 1 - PUBLIC       : No known pattern matched. No masking.
   TIER 2 - INTERNAL     : Low-risk identifiers (email, usernames). Light masking.
   TIER 3 - CONFIDENTIAL : Financial data, personal identifiers. Moderate masking.
-  TIER 4 - RESTRICTED   : Medical records, legal docs, biometrics. Maximum obfuscation.
+  TIER 4 - RESTRICTED   : Medical records, legal docs, biometrics. Strongest masking.
 
 Classification Method
 ---------------------
@@ -16,7 +16,7 @@ Each text chunk is scored against a weighted pattern dictionary.
 The score maps to a tier threshold. This approach is:
   - Deterministic (same input always produces same tier)
   - Auditable (score components are logged)
-  - Extensible (add patterns without code changes via config)
+  - Extensible (pass your own patterns to the constructor)
   - Fast (no ML model required for classification)
 
 For production: augment with a fine-tuned NER classifier as a second pass.
@@ -48,10 +48,10 @@ class SensitivityTier(IntEnum):
     @property
     def description(self) -> str:
         return {
-            1: "No known PII — minimal obfuscation",
+            1: "No known pattern matched — no masking",
             2: "Low-risk identifiers — light masking",
             3: "Financial/personal data — moderate masking",
-            4: "Regulated data (medical/legal) — maximum obfuscation",
+            4: "Regulated data (medical/legal) — strongest masking",
         }[self.value]
 
 
@@ -59,7 +59,7 @@ class SensitivityTier(IntEnum):
 
 # Keyword patterns with integer weights.
 # Higher weight = higher contribution to RESTRICTED/CONFIDENTIAL classification.
-# Tuned empirically against test cases — see tests/test_classifier.py.
+# Checked against the cases in tests/test_all.py.
 
 KEYWORD_PATTERNS: Dict[str, int] = {
     # Identity / Legal (weight 4+)

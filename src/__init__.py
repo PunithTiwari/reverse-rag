@@ -1,7 +1,7 @@
 """
-Reverse-RAG: Extreme-Privacy Retrieval-Augmented Obfuscation
-============================================================
-Privacy-first pipeline for secure LLM interaction.
+Reverse-RAG: Privacy-First Retrieval-Augmented Generation
+=========================================================
+Research prototype that masks sensitive text locally before a prompt goes to an LLM.
 """
 
 __version__ = "0.1.0"

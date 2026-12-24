@@ -1,7 +1,10 @@
 """
 src/crypto/aes_gcm.py
 ======================
-AES-256-GCM authenticated encryption for embedding and document protection.
+AES-256-GCM authenticated encryption for embeddings and documents.
+
+Status: built and tested as a module. The pipeline does not encrypt anything
+with it yet.
 
 Design Principles
 -----------------
@@ -13,7 +16,7 @@ Design Principles
 
 Ciphertext Format (serialised)
 -------------------------------
-  [nonce: 12 bytes][tag: 16 bytes][ciphertext: N bytes]
+  [nonce: 12 bytes][ciphertext: N bytes][tag: 16 bytes]
   Total overhead: 28 bytes per encryption
 """
 

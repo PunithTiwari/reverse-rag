@@ -7,18 +7,19 @@ Pipeline Flow
 -------------
   Document                          External API
   ─────────                         ────────────
-  Ingest → Classify → Mask → Embed → ZKP Verify → Query LLM → Return
+  Ingest → Classify → Mask → Embed → Pattern Check → Query LLM → Return
 
-Each step is privacy-preserving and leaves an audit trail.
+The LLM receives masked text. Embeddings stay local. The audit log records the
+result of each pre-send check.
 
 Session Lifecycle
 -----------------
-1. Initialise: TPM + keys + session context
+1. Initialise: root key, derived keys, session context
 2. Ingest: Load and chunk documents
-3. Index: Generate DP-noisy embeddings → local vector store
-4. Query: Transform query, retrieve, assemble ZKP-verified prompt
-5. Generate: Call LLM with obfuscated context
-6. Teardown: Wipe keys, export audit log
+3. Index: Generate noisy embeddings → in-memory list
+4. Query: Transform query, retrieve, assemble the prompt, scan it for PII patterns
+5. Generate: Call LLM with masked context
+6. Teardown: Drop the root key, export audit log
 
 Usage (CLI)
 -----------
@@ -104,12 +105,16 @@ class ReverseRAGPipeline:
     """
     Privacy-first RAG pipeline with edge execution.
 
-    All sensitive computation is local. Only ZKP-verified, obfuscated,
-    DP-noisy representations interact with external APIs.
+    Classification, masking and embedding are local. The external API receives
+    masked text that has passed a pattern check, so prompt privacy depends on
+    the masking. Embeddings are never sent.
+
+    shamir_k and shamir_n are accepted but not used yet. The AES-GCM engine is
+    created but nothing is encrypted with it yet.
 
     Usage
     -----
-    >>> pipeline = ReverseRAGPipeline(epsilon=0.5, threshold=3)
+    >>> pipeline = ReverseRAGPipeline(epsilon=0.5)
     >>> pipeline.ingest_text("Confidential document content...")
     >>> response = pipeline.query("What are the key terms?")
     """
@@ -140,15 +145,15 @@ class ReverseRAGPipeline:
             f"ε={epsilon}, δ={delta:.0e}, provider={llm_provider}"
         )
 
-        # ── Layer 1: Hardware key management ──────────────────────────────────
+        # ── Layer 1: Root key and key derivation ──────────────────────────────
         self._tpm = TPMInterface(use_hardware=use_tpm)
         self._tpm.initialise()
 
-        # ── Layer 2: Encryption ───────────────────────────────────────────────
+        # ── Layer 2: Encryption (engine created, not used yet) ────────────────
         key_mat = self._tpm.derive_key("embedding_encryption")
         self._crypto = AESGCMEngine(key_mat)
 
-        # ── Layer 3: Differential privacy ─────────────────────────────────────
+        # ── Layer 4: Embedding noise ──────────────────────────────────────────
         mech = DPMechanism(mechanism.lower())
         self._dp = DifferentialPrivacyEngine(
             epsilon=epsilon,
@@ -156,12 +161,12 @@ class ReverseRAGPipeline:
             mechanism=mech,
         )
 
-        # ── Layer 4: Classification + Masking ─────────────────────────────────
+        # ── Layer 5: Classification + Masking ─────────────────────────────────
         self._classifier = SensitivityClassifier()
         masking_key_mat = self._tpm.derive_key("masking_pseudonym")
         self._masker = MaskingEngine(session_key=masking_key_mat.key)
 
-        # ── Layer 5: ZKP Verification ─────────────────────────────────────────
+        # ── Layer 6: Pre-send pattern check ───────────────────────────────────
         self._verifier = PIIVerifier(
             session_id=self._session_id,
             strict_mode=strict_pii,
@@ -218,8 +223,8 @@ class ReverseRAGPipeline:
         """
         Ingest a text document into the local privacy-preserving index.
 
-        The clean text never leaves this method. Only masked + DP-noisy
-        representations are stored.
+        The raw text is not stored. Only the masked text and a noisy embedding
+        are kept, in memory. Anything the masking misses stays in the masked text.
 
         Parameters
         ----------
@@ -343,14 +348,14 @@ class ReverseRAGPipeline:
         top_k: int = 3,
     ) -> QueryResponse:
         """
-        Execute a privacy-preserving RAG query.
+        Run a RAG query with masking and a pre-send check.
 
         Steps:
         1. Classify and mask the query
-        2. Generate DP-noisy query embedding
+        2. Generate a noisy query embedding
         3. Retrieve top-k similar chunks (cosine similarity)
         4. Assemble context from masked chunks
-        5. ZKP verify the outgoing prompt
+        5. Scan the outgoing prompt for PII patterns
         6. Call LLM (if configured)
 
         Parameters
@@ -371,7 +376,7 @@ class ReverseRAGPipeline:
         query_tier = self._classifier.classify(user_query).tier
         masked_query = self._masker.mask(user_query, tier=query_tier)
 
-        # Step 2: Query embedding (DP-noisy)
+        # Step 2: Query embedding (noisy)
         emb_engine = self._get_embedding_engine()
         if emb_engine is not None:
             query_emb = emb_engine.embed_for_query(masked_query.masked_text)
@@ -387,11 +392,11 @@ class ReverseRAGPipeline:
         context_parts = [c.masked_text for c in retrieved]
         context = "\n\n---\n\n".join(context_parts)
 
-        # Step 5: Assemble prompt (obfuscated)
+        # Step 5: Assemble prompt from masked text
         prompt = self._build_prompt(masked_query.masked_text, context)
         prompt_bytes = prompt.encode("utf-8")
 
-        # Step 6: ZKP pre-flight verification
+        # Step 6: Pre-send pattern check
         try:
             clearance = self._verifier.verify_and_clear(
                 prompt_bytes,
@@ -452,7 +457,7 @@ class ReverseRAGPipeline:
         return [chunk for _, chunk in similarities[:top_k]]
 
     def _build_prompt(self, masked_query: str, context: str) -> str:
-        """Build the obfuscated prompt for LLM dispatch."""
+        """Build the prompt from masked text for LLM dispatch."""
         if not context.strip():
             return (
                 f"Answer the following question as helpfully as possible.\n\n"
@@ -501,7 +506,7 @@ class ReverseRAGPipeline:
     # ── Teardown + Audit ─────────────────────────────────────────────────────
 
     def teardown(self) -> None:
-        """Securely teardown the session: wipe keys and export audit log."""
+        """End the session: drop the root key and index, and export the audit log."""
         audit_path = self._audit_dir / f"audit_{self._session_id}.json"
         self._verifier.export_audit_log(str(audit_path))
         self._tpm.wipe()
@@ -526,13 +531,13 @@ class ReverseRAGPipeline:
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Reverse-RAG: Privacy-preserving RAG pipeline",
+        description="Reverse-RAG: mask text locally, then query an LLM (research prototype)",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument("--document", help="Path to document file to ingest")
     parser.add_argument("--text", help="Inline text to ingest")
     parser.add_argument("--query", required=True, help="Query to run")
-    parser.add_argument("--epsilon", type=float, default=1.0, help="DP privacy budget")
+    parser.add_argument("--epsilon", type=float, default=1.0, help="Noise setting (lower = more noise)")
     parser.add_argument("--top-k", type=int, default=3, help="Chunks to retrieve")
     parser.add_argument(
         "--provider", default="none",
@@ -541,7 +546,7 @@ def main():
     )
     parser.add_argument("--model", default="gpt-4o-mini", help="LLM model name")
     parser.add_argument("--threshold", type=int, default=3,
-                        help="Shamir SSS threshold k")
+                        help="Shamir threshold k (accepted, not used yet)")
     parser.add_argument("--debug", action="store_true", help="Enable debug logging")
 
     args = parser.parse_args()

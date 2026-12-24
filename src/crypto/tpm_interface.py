@@ -1,22 +1,24 @@
 """
 src/crypto/tpm_interface.py
 ============================
-TPM2-based Master Root Key (MRK) generation and key derivation.
+Master Root Key (MRK) generation and key derivation, with optional TPM entropy.
 
 Architecture Decision
 ---------------------
-The TPM is used exclusively for MRK *sealing* and *unsealing*.
-Actual encryption operations happen in software (AES-GCM) using
-keys derived from the MRK via HKDF-SHA256.
+The TPM is used only as a source of random bytes (tpm2_getrandom).
+The MRK is then derived in software, and purpose-specific keys are
+derived from it via HKDF-SHA256.
 
-This design means:
-  - MRK never appears in process memory (on real TPM)
+This means:
+  - The MRK is held in process memory, with or without a TPM
   - Derived keys are ephemeral per-session
-  - Software fallback is secure but lacks hardware attestation
+  - There is no key sealing and no hardware attestation
+
+Planned: seal the MRK inside the TPM so that it never appears in memory.
 
 TPM Support Matrix
 ------------------
-  Linux + tpm2-tools installed : Full TPM2 support via tpm2-pytss
+  Linux + tpm2-tools installed : Random bytes from the TPM via the CLI
   Any platform (fallback)      : OS CSPRNG key in memory (with warning)
 """
 
@@ -41,7 +43,7 @@ logger = logging.getLogger(__name__)
 
 MRK_SIZE_BYTES = 32          # 256-bit root key
 DERIVED_KEY_SIZE = 32        # 256-bit derived keys
-TPM_NV_INDEX = "0x1500001"   # NV index for MRK persistence (non-reserved range)
+TPM_NV_INDEX = "0x1500001"   # Reserved for planned MRK persistence, not used yet
 
 
 # ── Data Models ──────────────────────────────────────────────────────────────
@@ -55,7 +57,7 @@ class KeyMaterial:
     ----------
     key         : Raw 256-bit key bytes
     purpose     : Human-readable purpose label (e.g. 'embedding_encryption')
-    hardware    : True if derived from a hardware TPM root, False for software
+    hardware    : True if the root key used TPM random bytes, False for software
     session_id  : Unique session identifier for audit logging
     """
     key: bytes
@@ -99,7 +101,7 @@ def _tpm2_pytss_available() -> bool:
 
 class TPMInterface:
     """
-    Hardware-bound key management via TPM 2.0.
+    Session key management, using TPM 2.0 random bytes when available.
 
     Usage
     -----
@@ -124,7 +126,7 @@ class TPMInterface:
             self._hardware = use_hardware
 
         if self._hardware:
-            logger.info("TPMInterface: Hardware TPM detected — using hardware MRK")
+            logger.info("TPMInterface: TPM tools detected — using TPM random bytes for the MRK")
         else:
             logger.warning(
                 "TPMInterface: No TPM hardware found — using software CSPRNG fallback. "
@@ -140,7 +142,7 @@ class TPMInterface:
         """
         Generate or load the Master Root Key.
 
-        On hardware TPM: generates inside TPM, seals to PCR policy.
+        With TPM tools: takes 256 random bits from the TPM, derives the MRK in memory.
         On software fallback: generates 256-bit random key in memory.
         """
         if self._initialised:
@@ -162,8 +164,8 @@ class TPMInterface:
         """
         Generate MRK entropy from TPM hardware random number generator.
 
-        Uses tpm2_getrandom to get hardware entropy, then derives a
-        stable key using HKDF with a machine-bound salt.
+        Uses tpm2_getrandom to get hardware entropy, then derives the
+        session's key using HKDF with a machine-bound salt.
         """
         try:
             # Get 32 bytes of hardware entropy
@@ -183,7 +185,7 @@ class TPMInterface:
             if len(hw_entropy) != 32:
                 raise ValueError(f"Expected 32 bytes from TPM, got {len(hw_entropy)}")
 
-            # Derive stable key: hardware entropy + machine-bound salt
+            # Derive session key: hardware entropy + machine-bound salt
             machine_salt = self._get_machine_bound_salt()
             mrk = HKDF(
                 algorithm=hashes.SHA256(),
@@ -292,6 +294,7 @@ class TPMInterface:
     def get_attestation_report(self) -> dict:
         """
         Return a dictionary describing the key management configuration.
+        This is a status report, not a TPM attestation quote.
         Safe to log; contains no secret material.
         """
         return {
@@ -308,11 +311,12 @@ class TPMInterface:
 
     def wipe(self) -> None:
         """
-        Securely overwrite in-memory MRK material.
+        Drop the reference to the in-memory MRK.
+        Python may keep the old bytes in memory until they are reused.
         Call at end of session.
         """
         if self._mrk is not None:
-            # Overwrite with zeros (best-effort in CPython due to memory management)
+            # Rebinds the name. The original bytes object is not overwritten.
             self._mrk = bytes(len(self._mrk))
             self._mrk = None
         self._initialised = False

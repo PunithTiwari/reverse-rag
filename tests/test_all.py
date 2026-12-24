@@ -821,7 +821,7 @@ class TestPipeline:
 
 class TestCrossLayerProperties:
     """
-    End-to-end property tests that verify the key guarantees of the system.
+    End-to-end property tests that check how the modules work together.
     """
 
     def test_pii_cannot_reach_llm_prompt(self):

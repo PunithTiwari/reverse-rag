@@ -2,10 +2,13 @@
 %% REVERSE-RAG: ARCHITECTURE & PROGRESS MAP
 %% ============================================================
 %% STATUS KEY:
-%%   ✅ COMPLETE + TESTED
-%%   🔶 COMPLETE, OPTIONAL DEPS (sentence-transformers)
+%%   ✅ WORKING IN THE PIPELINE
+%%   🧩 BUILT AS A MODULE, NOT USED BY THE PIPELINE YET
+%%   🔶 WORKING, OPTIONAL DEPS (sentence-transformers)
 %%   📄 DOC ONLY
 %%   🔌 INTEGRATION POINT (external)
+%% Solid arrows: what the code does today.
+%% Dotted arrows: planned.
 %% ============================================================
 %% QUICK RESUME: Run `python3 -m pytest tests/test_all.py -q`
 %% All 118 tests must pass before continuing any work.
@@ -14,123 +17,126 @@
 flowchart TD
 
     %% ── ENTRY POINTS ─────────────────────────────────────────
-    CLI["🖥️ CLI Entry\nsrc/pipeline.py::main()\n✅ COMPLETE"]
-    PYAPI["🐍 Python API\nReverseRAGPipeline()\n✅ COMPLETE"]
+    CLI["🖥️ CLI Entry\nsrc/pipeline.py::main()\n✅ WORKING"]
+    PYAPI["🐍 Python API\nReverseRAGPipeline()\n✅ WORKING"]
 
     %% ── PIPELINE ORCHESTRATOR ─────────────────────────────────
-    PIPE["🔁 Pipeline Orchestrator\nsrc/pipeline.py\n✅ 118 tests passing\ningest_text() / ingest_file()\nquery() / get_session_report()\nteardown()"]
+    PIPE["🔁 Pipeline Orchestrator\nsrc/pipeline.py\n✅ WORKING\ningest_text() / ingest_file()\nquery() / get_session_report()\nteardown()"]
 
     %% ── LAYER 1: HARDWARE ─────────────────────────────────────
-    subgraph L1["Layer 1 · Hardware Root of Trust"]
-        TPM["🔐 TPMInterface\nsrc/crypto/tpm_interface.py ✅\n• tpm2_getrandom (HW) or OS CSPRNG (SW)\n• HKDF-SHA256 key derivation\n• Machine-bound salt\n• KeyMaterial dataclass\n• wipe() / get_attestation_report()"]
+    subgraph L1["Layer 1 · Root Key"]
+        TPM["🔐 TPMInterface\nsrc/crypto/tpm_interface.py ✅\n• Random bytes from TPM or OS\n• Key held in process memory\n• HKDF-SHA256 key derivation\n• Machine-bound salt\n• KeyMaterial dataclass\n• wipe() / get_attestation_report() (status only)"]
     end
 
     %% ── LAYER 2: CRYPTO ───────────────────────────────────────
-    subgraph L2["Layer 2 · Authenticated Encryption"]
-        AES["🔒 AESGCMEngine\nsrc/crypto/aes_gcm.py ✅\n• AES-256-GCM\n• Random 96-bit nonce per call\n• AAD context binding\n• encrypt_numpy() / decrypt_numpy()\n• base64 serialisation\n• EncryptedBlob dataclass"]
+    subgraph L2["Layer 2 · Authenticated Encryption (not wired in)"]
+        AES["🔒 AESGCMEngine\nsrc/crypto/aes_gcm.py 🧩\n• AES-256-GCM\n• Random 96-bit nonce per call\n• AAD context binding\n• encrypt_numpy() / decrypt_numpy()\n• base64 serialisation\n• EncryptedBlob dataclass"]
     end
 
     %% ── LAYER 3: KEY DISTRIBUTION ─────────────────────────────
-    subgraph L3["Layer 3 · Threshold Key Distribution"]
-        SSS["🗝️ ShamirSSS\nsrc/crypto/shamir_sss.py ✅\n• k-of-n over GF(2¹²⁷-1)\n• 256-bit key → 3 chunks × 126 bits\n• Lagrange interpolation\n• Hex encode/decode\n• verify_shares()\n• 20 trials all-pass ✅"]
+    subgraph L3["Layer 3 · Threshold Key Splitting (not wired in)"]
+        SSS["🗝️ ShamirSSS\nsrc/crypto/shamir_sss.py 🧩\n• k-of-n over GF(2¹²⁷-1)\n• 256-bit key → 3 chunks × 126 bits\n• Lagrange interpolation\n• Hex encode/decode\n• verify_shares() (checks share IDs only)"]
     end
 
     %% ── LAYER 4: DIFFERENTIAL PRIVACY ────────────────────────
-    subgraph L4["Layer 4 · Differential Privacy"]
-        DP["🧮 DifferentialPrivacyEngine\nsrc/privacy/dp_embeddings.py ✅\n• Laplace mechanism (pure ε-DP)\n• Gaussian mechanism (ε,δ)-DP\n• L2 clipping (Δf bound)\n• PrivacyBudget tracking\n• privatise() / privatise_batch()\n• report()"]
-        EMB["🤖 EmbeddingEngine\nsrc/privacy/embedding_engine.py 🔶\n• sentence-transformers (lazy load)\n• all-MiniLM-L6-v2 default (384-dim)\n• Normalised embeddings → bounded Δf\n• Random fallback if ST unavailable\n• embed() / embed_batch()\n• embed_for_query()"]
+    subgraph L4["Layer 4 · Noisy Embeddings (no formal guarantee yet)"]
+        DP["🧮 DifferentialPrivacyEngine\nsrc/privacy/dp_embeddings.py ✅\n• Gaussian noise (used by the pipeline)\n• Laplace noise (module only)\n• L2 clipping\n• PrivacyBudget tracking\n• privatise() / privatise_batch()\n• report()"]
+        EMB["🤖 EmbeddingEngine\nsrc/privacy/embedding_engine.py 🔶\n• sentence-transformers (lazy load)\n• all-MiniLM-L6-v2 default (384-dim)\n• Normalised embeddings\n• Random fallback if ST unavailable\n• embed() / embed_batch()\n• embed_for_query()"]
     end
 
     %% ── LAYER 5: OBFUSCATION ──────────────────────────────────
-    subgraph L5["Layer 5 · Dynamic Text Obfuscation"]
-        CLF["🔍 SensitivityClassifier\nsrc/obfuscation/sensitivity_classifier.py ✅\n• 30 keyword patterns (weighted)\n• 6 regex patterns (SSN,IBAN,CC,email,IP,phone)\n• SSN dedup: skips phone if SSN matched\n• Email dedup: skips @ if regex matched\n• 4 tiers: PUBLIC/INTERNAL/CONFIDENTIAL/RESTRICTED\n• Thresholds: 2/4/7"]
-        MASK["🎭 MaskingEngine\nsrc/obfuscation/masking_engine.py ✅\n• Tier 1: pass-through\n• Tier 2: email [EMAIL-hmac8] + IP redact\n• Tier 3: SSN/IBAN/CC/phone/amount/name\n• Tier 4: dates FIRST then T3 + proper nouns\n• HMAC-SHA256 deterministic pseudonyms\n• mask() / mask_batch()\n• MaskingResult dataclass"]
+    subgraph L5["Layer 5 · Dynamic Text Masking"]
+        CLF["🔍 SensitivityClassifier\nsrc/obfuscation/sensitivity_classifier.py ✅\n• 38 keyword patterns (weighted)\n• 6 regex patterns (SSN,IBAN,CC,email,IP,phone)\n• SSN dedup: skips phone if SSN matched\n• Email dedup: skips @ if regex matched\n• 4 tiers: PUBLIC/INTERNAL/CONFIDENTIAL/RESTRICTED\n• Thresholds: 2/4/7"]
+        MASK["🎭 MaskingEngine\nsrc/obfuscation/masking_engine.py ✅\n• Tier 1: pass-through\n• Tier 2: email [EMAIL-hmac8] + IP redact\n• Tier 3: SSN/IBAN/CC/phone/amount/name\n• Tier 4: dates FIRST then T3 + proper nouns\n• HMAC-SHA256 deterministic pseudonyms\n• Misses many names\n• mask() / mask_batch()\n• MaskingResult dataclass"]
     end
 
     %% ── LAYER 6: ZKP ──────────────────────────────────────────
-    subgraph L6["Layer 6 · Zero-Knowledge Proof Verification"]
-        COMMIT["🔏 CommitmentScheme\nsrc/zkp/commitment_scheme.py ✅\n• SHA3-256(salt || value)\n• Fresh 32-byte salt per commit\n• Hiding + Binding properties\n• public_record() (no salt leak)\n• opening_record() (audit reveal)\n• batch_commit()"]
-        ZKP["✅ PIIVerifier\nsrc/zkp/pii_verifier.py ✅\n• 7 PII patterns (SSN,IBAN,email,CC,passport,DOB,keyword)\n• strict_mode: block or warn\n• verify_and_clear() → VerifiedClearance\n• PrivacyViolationError on detection\n• Audit log (no payload stored)\n• export_audit_log() JSON"]
+    subgraph L6["Layer 6 · Pre-Send Check (not a zero-knowledge proof)"]
+        COMMIT["🔏 CommitmentScheme\nsrc/zkp/commitment_scheme.py ✅\n• SHA3-256(salt || value)\n• Fresh 32-byte salt per commit\n• Salt not saved, so logged commitments can't be opened\n• public_record() / opening_record()\n• batch_commit()"]
+        ZKP["🔍 PIIVerifier\nsrc/zkp/pii_verifier.py ✅\n• 7 PII patterns (SSN,IBAN,email,CC,passport,DOB,keyword)\n• strict_mode: block or warn\n• verify_and_clear() → VerifiedClearance\n• PrivacyViolationError on detection\n• Audit log (no payload stored)\n• export_audit_log() JSON"]
     end
 
     %% ── PROVENANCE ────────────────────────────────────────────
-    subgraph PROV["Semantic Provenance Tracking"]
-        TRACK["📋 ProvenanceTracker\nsrc/provenance.py ✅\n• 14 event types (SESSION_START→SESSION_ENDED)\n• Hash-chained audit log\n• verify_chain() tamper detection\n• export_jsonl() / export_json()\n• Content hashes only (no PII stored)"]
+    subgraph PROV["Semantic Provenance Tracking (not wired in)"]
+        TRACK["📋 ProvenanceTracker\nsrc/provenance.py 🧩\n• No tests yet\n• 15 event types (SESSION_START→SESSION_ENDED)\n• Hash-chained audit log\n• verify_chain() tamper detection\n• export_jsonl() / export_json()\n• Content stored as hashes only"]
     end
 
     %% ── LOCAL VECTOR STORE ────────────────────────────────────
-    VSTORE["💾 Local Vector Store\nIn-memory (pipeline._chunks) ✅\nChromaDB / FAISS 🔌 (optional)\nEncrypted blobs at rest (AES-GCM)\nDP-noisy embeddings only"]
+    VSTORE["💾 Local Vector Store\nIn-memory (pipeline._chunks) ✅\nMasked text + noisy embeddings\nNot written to disk\nPlanned: ChromaDB / FAISS, encrypted"]
 
     %% ── EXTERNAL LLM ──────────────────────────────────────────
-    LLM["🌐 External LLM API 🔌\nOpenAI (gpt-4o-mini)\nOllama (local)\nnone (dry-run) ✅\nSEES: masked+noisy text ONLY"]
+    LLM["🌐 External LLM API 🔌\nOpenAI (gpt-4o-mini)\nOllama (local)\nnone (dry-run) ✅\nReceives masked text\n(and any PII the masking missed)"]
 
     %% ── DOCS ──────────────────────────────────────────────────
     subgraph DOCS["Documentation 📄"]
-        README["README.md ✅\nArchitecture overview\nQuickstart\nSecurity layers\nPrivacy budget guide"]
-        JOURNEY["JOURNEY.md ✅\nDeveloper story\nTelecom→AI transition\nAI governance focus"]
-        ARCHDOC["docs/ARCHITECTURE.md ✅\n6-layer deep dive\nFull pipeline trace\nThreat model table"]
-        THREAT["docs/THREAT_MODEL.md ✅\nA1-A6 scenarios\nTrust boundaries\nNon-goals"]
-        DPTHEORY["docs/DP_THEORY.md ✅\nMath definitions\nSensitivity bounds\nComposition rules"]
-        ZKPDOC["docs/ZKP_DESIGN.md ✅\nCommitment scheme\nSNARK upgrade path\nAudit flow"]
+        README["README.md\nProject status\nQuickstart\nNoise and search quality\nKnown limits"]
+        JOURNEY["JOURNEY.md\nDeveloper story\nTelecom→AI transition\nAI governance focus"]
+        ARCHDOC["docs/ARCHITECTURE.md\n6-layer design, today vs planned\nFull pipeline trace\nThreat summary"]
+        THREAT["docs/THREAT_MODEL.md\nA1-A6 scenarios\nTrust boundaries\nNon-goals"]
+        DPTHEORY["docs/DP_THEORY.md\nMath definitions\nGaps between theory and code\nComposition rules"]
+        ZKPDOC["docs/ZKP_DESIGN.md\nCommitment scheme\nReal ZKP roadmap\nAudit flow"]
     end
 
     %% ── TEST SUITE ────────────────────────────────────────────
-    TESTS["🧪 Test Suite\ntests/test_all.py ✅\n118 tests · 0 failures\nTestTPMInterface (10)\nTestAESGCM (10)\nTestShamirSSS (12)\nTestDifferentialPrivacy (12)\nTestSensitivityClassifier (11)\nTestMaskingEngine (11)\nTestCommitmentScheme (11)\nTestPIIVerifier (11)\nTestPipeline (15)\nTestCrossLayerProperties (6)"]
+    TESTS["🧪 Test Suite\ntests/test_all.py ✅\n118 tests · 0 failures\nTestTPMInterface (10)\nTestAESGCM (10)\nTestShamirSSS (13)\nTestDifferentialPrivacy (13)\nTestSensitivityClassifier (17)\nTestMaskingEngine (12)\nTestCommitmentScheme (11)\nTestPIIVerifier (11)\nTestPipeline (15)\nTestCrossLayerProperties (6)"]
 
     %% ── CONFIG / PACKAGING ────────────────────────────────────
-    PKG["📦 Packaging\nrequirements.txt ✅\nsetup.py ✅\n.gitignore ✅\ndata/{embeddings,logs,audit}/ ✅"]
+    PKG["📦 Packaging\nrequirements.txt ✅\nsetup.py ✅\n.gitignore ✅\ndata/audit/ (created at runtime)"]
 
     %% ── FLOW EDGES ────────────────────────────────────────────
     CLI --> PIPE
     PYAPI --> PIPE
 
     PIPE --> L1
-    TPM -->|"derive_key(purpose)"| AES
+    TPM -->|"derive_key(embedding_encryption)"| AES
     TPM -->|"derive_key(masking)"| MASK
-    AES -->|"encrypt embeddings at rest"| VSTORE
 
-    PIPE --> L3
-    SSS -->|"split/reconstruct AES key"| AES
+    PIPE -.->|"planned"| L3
+    SSS -.->|"planned: split/reconstruct AES key"| AES
 
     PIPE --> L5
     CLF -->|"tier → SensitivityTier"| MASK
     MASK -->|"masked_text"| EMB
+    MASK -->|"masked_text"| VSTORE
 
     PIPE --> L4
     EMB -->|"clean_emb (ephemeral)"| DP
-    DP -->|"noisy_emb"| AES
-    AES -->|"encrypted blob"| VSTORE
+    DP -->|"noisy_emb"| VSTORE
+    AES -.->|"planned: encrypt stored index"| VSTORE
 
     PIPE --> L6
-    VSTORE -->|"retrieve top-k chunks"| ZKP
-    ZKP -->|"PrivacyViolationError OR"| LLM
-    ZKP -->|"VerifiedClearance"| COMMIT
-    COMMIT -->|"public_record() → audit log"| TRACK
+    VSTORE -->|"masked text of top-k chunks"| ZKP
+    ZKP -->|"no pattern matched: masked prompt"| LLM
+    ZKP -->|"payload to commit"| COMMIT
+    ZKP -->|"audit log"| AUDIT["🗒️ Audit log\ndata/audit/audit_SESSION.json ✅\nHashes, not prompt text\nNot signed or chained"]
 
-    PIPE --> PROV
-    TRACK -->|"hash-chained events"| PROV
+    PIPE -.->|"planned: record each step"| PROV
 
     %% ── WHAT REMAINS (BACKLOG) ────────────────────────────────
     subgraph BACKLOG["🔜 Remaining / Enhancement Backlog"]
         B1["ChromaDB/FAISS integration\n(replace in-memory store)"]
         B2["Opacus RDP composition\n(formal multi-query accounting)"]
-        B3["tpm2-pytss Python bindings\n(replace CLI subprocess calls)"]
+        B3["tpm2-pytss bindings + key sealing\n(replace CLI subprocess calls)"]
         B4["Bulletproof / PLONK ZKP\n(upgrade from hash commitment)"]
         B5["LlamaIndex RAG orchestration\n(replace manual retrieval)"]
         B6["Provenance → pipeline integration\n(wire TRACK calls into PIPE)"]
         B7["pytest-cov coverage report\n(target: >90%)"]
+        B9["Encrypt stored index (AES-GCM)\n+ Shamir key splitting"]
+        B10["Correct DP sensitivity\n+ NER masking pass"]
         B8["mypy strict type check\n(--strict pass)"]
     end
 
     %% ── STYLES ────────────────────────────────────────────────
     classDef complete fill:#1a472a,stroke:#2d6a4f,color:#d8f3dc
     classDef optional fill:#1b4332,stroke:#40916c,color:#b7e4c7,stroke-dasharray:5 5
+    classDef module fill:#3a3a3a,stroke:#9a9a9a,color:#eee,stroke-dasharray:5 5
     classDef external fill:#1a1a2e,stroke:#e94560,color:#eee
     classDef backlog fill:#2d1b00,stroke:#f4a261,color:#ffddd2
     classDef doc fill:#0d1b2a,stroke:#4361ee,color:#caf0f8
 
-    class PIPE,TPM,AES,SSS,DP,CLF,MASK,COMMIT,ZKP,TRACK,TESTS,PKG,VSTORE,CLI,PYAPI complete
+    class PIPE,TPM,DP,CLF,MASK,COMMIT,ZKP,TESTS,PKG,VSTORE,CLI,PYAPI,AUDIT complete
+    class AES,SSS,TRACK module
     class EMB optional
     class LLM external
-    class B1,B2,B3,B4,B5,B6,B7,B8 backlog
+    class B1,B2,B3,B4,B5,B6,B7,B8,B9,B10 backlog
     class README,JOURNEY,ARCHDOC,THREAT,DPTHEORY,ZKPDOC doc

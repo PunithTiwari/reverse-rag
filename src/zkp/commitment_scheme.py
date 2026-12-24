@@ -1,7 +1,9 @@
 """
 src/zkp/commitment_scheme.py
 =============================
-SHA3-256 Hash Commitment Scheme for Zero-Knowledge Privacy Proofs.
+SHA3-256 hash commitment scheme for the audit log.
+
+This is a hash commitment, not a zero-knowledge proof system.
 
 What Is a Commitment Scheme?
 -----------------------------
@@ -10,7 +12,8 @@ A commitment scheme allows a prover to:
 2. Later OPEN the commitment (reveal v and r) to allow verification
 
 Properties:
-  - Hiding:  C reveals no information about v (computationally or perfectly)
+  - Hiding:  C reveals no information about v (computationally or perfectly,
+             depending on the scheme)
   - Binding: Prover cannot find (v', r') ≠ (v, r) such that Commit(v', r') = C
 
 Our Construction
@@ -20,18 +23,18 @@ Our Construction
     r = 32-byte random salt (chosen fresh per commitment)
     v = the committed value (bytes)
 
-This is a perfectly hiding, computationally binding commitment
+This is a computationally hiding and binding commitment
 under the random oracle model (SHA3-256 as RO).
 
-ZK Privacy Proof in This System
----------------------------------
-Before a query leaves the local machine, we prove:
-  "The outgoing payload contains no PII"
-by checking the payload against known PII patterns and committing to the
-proof result. The commitment is logged without revealing the payload.
+Use in This System
+------------------
+Before a prompt leaves the local machine it is scanned for known PII
+patterns. If none match, a commitment to the prompt is logged. This records
+which prompt passed the scan. It does not prove that the prompt has no PII.
 
-At audit time, the prover can reveal the payload and salt to verify
-that the commitment was made on a clean (PII-free) payload.
+Opening a commitment needs the payload and its salt. The pipeline does not
+save the salt yet, so logged commitments cannot be opened later. The log also
+holds an unsalted hash of the payload, which lets someone confirm a guess.
 """
 
 from __future__ import annotations
@@ -113,15 +116,15 @@ class VerificationResult:
 
 class CommitmentScheme:
     """
-    SHA3-256 hash commitment scheme for zero-knowledge privacy proofs.
+    SHA3-256 hash commitment scheme.
 
     Usage
     -----
     >>> scheme = CommitmentScheme()
-    >>> commitment = scheme.commit(b"pii-free query payload", label="query_001")
+    >>> commitment = scheme.commit(b"masked query payload", label="query_001")
     >>> # Log commitment.public_record() — safe to persist
     >>> # Later, to verify:
-    >>> result = scheme.verify(b"pii-free query payload", commitment)
+    >>> result = scheme.verify(b"masked query payload", commitment)
     >>> print(result.valid)
     True
     """

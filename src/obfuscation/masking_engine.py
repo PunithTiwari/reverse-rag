@@ -6,16 +6,19 @@ Tier-adaptive text obfuscation engine.
 Obfuscation Strategies by Tier
 -------------------------------
   TIER 1 (PUBLIC)       → Pass-through (no transformation)
-  TIER 2 (INTERNAL)     → Email pseudonymisation, username hashing
-  TIER 3 (CONFIDENTIAL) → Entity redaction, number suppression, name masking
-  TIER 4 (RESTRICTED)   → Full structural obfuscation + token substitution
+  TIER 2 (INTERNAL)     → Email pseudonymisation, IPv4 redaction
+  TIER 3 (CONFIDENTIAL) → SSN, IBAN, card, phone, amount and titled-name masking
+  TIER 4 (RESTRICTED)   → Also dates, capitalised word pairs, 5+ digit numbers
+
+Masking is pattern-based and misses things: lower-case names, single first
+names, and any PII in text classified as PUBLIC.
 
 Design: Deterministic pseudonymisation
 --------------------------------------
 Rather than random replacement, we use HMAC-SHA256(secret_key, original_value)
 truncated to a readable token. This means:
   - Same input → same pseudonym within a session (referential integrity)
-  - Reversible only by the session key holder
+  - Not reversible, but a session key holder can confirm a guessed value
   - Cross-session pseudonyms differ (prevents correlation across sessions)
 """
 
@@ -62,7 +65,7 @@ class MaskingResult:
 
     Attributes
     ----------
-    masked_text     : The obfuscated text safe for external use
+    masked_text     : The text after masking (may still contain PII the patterns miss)
     original_hash   : SHA-256 of original text (for audit, not reversible)
     tier            : Sensitivity tier applied
     replacements    : Count of substitutions made per pattern type
@@ -228,7 +231,7 @@ class MaskingEngine:
 
     def _mask_tier4_restricted(self, text: str) -> Tuple[str, Dict[str, int]]:
         """
-        Maximum obfuscation: date redaction first (to prevent phone regex eating
+        Strongest masking: date redaction first (to prevent phone regex eating
         date strings), then all CONFIDENTIAL-tier transformations, then proper
         noun suppression and residual number hashing.
         """
