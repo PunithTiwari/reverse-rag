@@ -1,62 +1,75 @@
-# 🔐 Reverse-RAG: Extreme-Privacy Retrieval-Augmented Obfuscation
+# 🔐 Reverse-RAG: Privacy-First Retrieval-Augmented Generation
 
-> **"Query the world — reveal nothing."**
-> A privacy-first, edge-executed pipeline for interacting with public LLM APIs without exposing enterprise, legal, or medical data.
+> **Mask locally, check the prompt, then ask the model.**
+> A research prototype that masks sensitive text on your own machine before a prompt goes to an LLM API.
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Privacy: Differential](https://img.shields.io/badge/privacy-differential-purple.svg)]()
-[![Security: TPM-Bound](https://img.shields.io/badge/security-TPM--bound-red.svg)]()
-[![Status: Active Development](https://img.shields.io/badge/status-active%20development-orange.svg)]()
+[![Status: Research Prototype](https://img.shields.io/badge/status-research%20prototype-orange.svg)](#-project-status)
 
 ---
 
 ## 🧠 What Makes This Different
 
-Most RAG systems are designed to *retrieve* and *augment*. Reverse-RAG works backwards from a security-first principle:
+Most RAG systems send the retrieved text to the model as it is. Reverse-RAG treats the model provider as untrusted. It classifies and masks text first, and it scans the finished prompt before sending it.
 
-**Before any data touches an external API, it is transformed to be mathematically irrecoverable.**
+**The model receives masked text, so the privacy of a prompt depends on how well the masking works.** Masking here is rule-based and it does miss things. See [Known Limits](#-known-limits) before you try it on real data.
 
-| Capability | Traditional RAG | Reverse-RAG |
+| Capability | Typical RAG | Reverse-RAG today |
 |---|---|---|
-| Data leaves your machine | ✅ (raw or lightly filtered) | ❌ (obfuscated embeddings only) |
-| PII in API requests | Possible | Provably prevented via ZKP |
-| Key storage | App-level secrets | Hardware TPM-sealed |
-| Embedding reconstruction | Possible | Prevented via differential privacy |
-| Audit trail | Optional | Mandatory cryptographic provenance |
+| What the LLM provider receives | Retrieved text, often unmasked | Retrieved text and question after rule-based masking |
+| Check before sending | Varies | Seven-pattern scan that blocks the prompt on a match |
+| Embeddings | Often computed by an external API | Computed locally, with noise added before they are indexed |
+| Index | Usually a vector database | In-memory list, cleared when the session ends |
+| Audit record | Optional | JSON log of each prompt check, holding hashes and no prompt text |
+
+---
+
+## 🚦 Project Status
+
+| Component | State |
+|---|---|
+| Sensitivity classifier and masking | Working in the pipeline |
+| Local embeddings with added noise | Working in the pipeline, but search is unusable at low ε (see [Noise and Search Quality](#-noise-and-search-quality)) |
+| Pre-send pattern check and audit log | Working in the pipeline |
+| Key derivation (HKDF-SHA256) | Working in the pipeline, used to key the masking pseudonyms |
+| OpenAI and Ollama adapters | Written, with no automated tests |
+| AES-256-GCM encryption | Built and tested as a module, not yet used on pipeline data |
+| Shamir's Secret Sharing | Built and tested as a module, not yet called by the pipeline |
+| Hash-chained provenance log | Built as a module, with no tests yet and not called by the pipeline |
+| TPM key sealing | Planned. Today a TPM only supplies random bytes |
+| ChromaDB or FAISS vector store | Planned |
+| Zero-knowledge proof of PII absence | Planned. Today it is a pattern scan plus a hash commitment |
+
+The test suite has 118 tests and all of them pass. They cover the modules and the pipeline in dry-run mode. They don't measure search quality, masking accuracy on real documents, or behaviour on TPM hardware.
 
 ---
 
 ## 🏗️ Architecture Overview
 
+This is what the pipeline does today:
+
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                     LOCAL EDGE ENVIRONMENT                       │
-│                                                                   │
-│  ┌──────────┐    ┌──────────────┐    ┌────────────────────────┐ │
-│  │ Document │───▶│  Sensitivity │───▶│  Dynamic Obfuscation   │ │
-│  │ Ingestion│    │  Classifier  │    │  Engine (Tier-Adaptive) │ │
-│  └──────────┘    └──────────────┘    └────────────┬───────────┘ │
-│                                                    │             │
-│  ┌──────────┐    ┌──────────────┐    ┌────────────▼───────────┐ │
-│  │   TPM    │───▶│  AES-GCM +   │───▶│  DP Embedding Layer    │ │
-│  │  (MRK)   │    │  Shamir SSS  │    │  (Laplace/Gaussian DP) │ │
-│  └──────────┘    └──────────────┘    └────────────┬───────────┘ │
-│                                                    │             │
-│  ┌──────────────────────────────┐    ┌────────────▼───────────┐ │
-│  │  Zero-Knowledge Proof Verify │◀───│   ChromaDB / FAISS     │ │
-│  │  (SHA3-256 Commitment Scheme)│    │   Local Vector Store   │ │
-│  └──────────────┬───────────────┘    └────────────────────────┘ │
-│                 │                                                 │
-└─────────────────┼───────────────────────────────────────────────┘
-                  │  ZKP-verified, obfuscated, noise-injected query
-                  ▼
-         ┌────────────────┐
-         │  Public LLM API│  (OpenAI / Anthropic / Ollama)
-         │  Sees NOTHING  │
-         │  identifiable  │
-         └────────────────┘
+ LOCAL MACHINE
+
+ Document ─▶ Split into chunks ─▶ Classify ─▶ Mask ─▶ Embed ─▶ Add noise ─▶ In-memory index
+                                                                                  │
+ Question ─▶ Classify ─▶ Mask ─▶ Embed ─▶ Add noise ─▶ Find closest chunks ◀──────┘
+                                                                │
+                                                                ▼
+                                            Build prompt from the MASKED TEXT
+                                                                │
+                                                                ▼
+                                            Scan the prompt for 7 PII patterns
+                                              match:    block and log
+                                              no match: log a hash commitment
+                                                                │
+ ───────────────────────────────────────────────────────────────┼───────────────
+                                                                ▼
+                       OpenAI, a local Ollama model, or a dry run (default)
 ```
+
+Embeddings and their noise stay on the local side. Only the masked prompt crosses the line, and with the default dry run nothing does.
 
 ---
 
@@ -64,48 +77,48 @@ Most RAG systems are designed to *retrieve* and *augment*. Reverse-RAG works bac
 
 ```
 reverse-rag/
-├── README.md                    # This file — architecture & quickstart
+├── README.md                    # This file: status, quickstart and limits
 ├── JOURNEY.md                   # Developer's professional story
-├── requirements.txt             # All Python dependencies
+├── CONTRIBUTING.md
+├── SECURITY.md                  # How to report a vulnerability
+├── ARCHITECTURE_MAP.mermaid     # Component map and backlog
+├── requirements.txt             # Full dependencies, including ones for planned work
+├── setup.py                     # Core install, plus "dev" and "full" extras
 │
 ├── src/
-│   ├── __init__.py
-│   ├── pipeline.py              # 🔁 Main orchestration pipeline
+│   ├── pipeline.py              # 🔁 Main orchestration pipeline and CLI
+│   ├── provenance.py            # Hash-chained event log (not yet wired in)
 │   │
-│   ├── crypto/                  # 🔐 Cryptographic primitives
-│   │   ├── __init__.py
-│   │   ├── tpm_interface.py     # TPM2 integration & MRK generation (+ software fallback)
-│   │   ├── aes_gcm.py           # AES-256-GCM authenticated encryption
-│   │   └── shamir_sss.py        # Shamir's Secret Sharing (k-of-n threshold)
+│   ├── crypto/                  # 🔐 Cryptographic modules
+│   │   ├── tpm_interface.py     # Key derivation, TPM random bytes, software fallback
+│   │   ├── aes_gcm.py           # AES-256-GCM authenticated encryption (not yet wired in)
+│   │   └── shamir_sss.py        # Shamir's Secret Sharing, k-of-n (not yet wired in)
 │   │
-│   ├── privacy/                 # 🧮 Differential Privacy
-│   │   ├── __init__.py
-│   │   ├── dp_embeddings.py     # Laplace & Gaussian DP mechanisms
-│   │   └── embedding_engine.py  # Local embedding generation (sentence-transformers)
+│   ├── privacy/                 # 🧮 Embeddings and noise
+│   │   ├── dp_embeddings.py     # Gaussian and Laplace noise, budget counter
+│   │   └── embedding_engine.py  # Local embeddings (sentence-transformers)
 │   │
-│   ├── obfuscation/             # 🎭 Dynamic Masking Engine
-│   │   ├── __init__.py
-│   │   ├── sensitivity_classifier.py  # PII pattern scoring & tier assignment
-│   │   └── masking_engine.py          # Tier-adaptive text transformation
+│   ├── obfuscation/             # 🎭 Masking
+│   │   ├── sensitivity_classifier.py  # Keyword and pattern scoring, four tiers
+│   │   └── masking_engine.py          # Masking rules for each tier
 │   │
-│   └── zkp/                     # 🔏 Zero-Knowledge Proofs
-│       ├── __init__.py
-│       ├── commitment_scheme.py  # SHA3-256 commit/reveal protocol
-│       └── pii_verifier.py       # Pre-flight PII absence verification
+│   └── zkp/                     # 🔏 Pre-send check
+│       ├── commitment_scheme.py  # SHA3-256 hash commitment
+│       └── pii_verifier.py       # Pattern scan and audit log
 │
-├── data/
-│   ├── embeddings/              # Local vector store (gitignored)
-│   ├── logs/                    # Audit logs (gitignored)
-│   └── audit/                   # Cryptographic provenance records
+├── tests/
+│   └── test_all.py              # 118 tests
 │
-├── docs/
-│   ├── ARCHITECTURE.md          # Deep-dive architecture notes
-│   ├── THREAT_MODEL.md          # Security assumptions and threat model
-│   ├── DP_THEORY.md             # Differential privacy math & epsilon choices
-│   └── ZKP_DESIGN.md            # ZKP commitment scheme design rationale
-│
-└── .gitignore
+└── docs/                        # Design notes
+    ├── ARCHITECTURE.md
+    ├── THREAT_MODEL.md
+    ├── DP_THEORY.md
+    └── ZKP_DESIGN.md
 ```
+
+Audit logs are written to `data/audit/` in the folder you run from. In this repository that folder is gitignored.
+
+> The files in `docs/` and the architecture map describe the target design, and in places they go further than the code does. Where they differ, go by this README.
 
 ---
 
@@ -116,17 +129,29 @@ reverse-rag/
 git clone https://github.com/PunithTiwari/reverse-rag.git
 cd reverse-rag
 python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -e ".[dev]"            # core and tests
+pip install sentence-transformers  # needed for real search
 ```
+
+The embedding model (`all-MiniLM-L6-v2`) is downloaded from Hugging Face on first use. Without `sentence-transformers` the pipeline still runs, but it falls back to random vectors, so the passages it returns are arbitrary.
+
+PDF and Word files also need `pypdf` and `python-docx`. `requirements.txt` installs everything, including packages for planned work that the code doesn't import yet.
 
 ### 2. Run the Pipeline
 ```bash
 python -m src.pipeline \
   --document "path/to/your/document.txt" \
   --query "What are the key payment terms?" \
-  --epsilon 0.5 \
-  --threshold 3
+  --epsilon 50
 ```
+
+By default this is a dry run: it prints the start of the masked prompt and sends nothing. Read that output before you turn on a provider.
+
+- `--provider openai` sends the prompt to OpenAI. It needs the `openai` package and an `OPENAI_API_KEY`.
+- `--provider ollama --model <name>` uses a local Ollama server.
+- `--threshold` is accepted but has no effect until secret sharing is wired in.
+
+Supported files are `.txt`, `.md`, `.rst`, `.pdf` and `.docx`.
 
 ### 3. Run Unit Tests
 ```bash
@@ -137,43 +162,132 @@ python -m pytest tests/ -v
 
 ## 🔐 Security Architecture
 
-### Layer 1 — Hardware Root of Trust (TPM)
-The Master Root Key (MRK) never exists in software memory. It is generated inside the TPM and used only for key derivation. On machines without a TPM, a software fallback using OS-level secure random generation is used with a clear warning.
+The design has six layers. Each one below says what exists today and what is still planned.
 
-### Layer 2 — Authenticated Encryption (AES-256-GCM)
-All persistent embeddings and intermediate representations are encrypted at rest. The GCM authentication tag guarantees integrity — any tampering is detected before decryption.
+### Layer 1: Root Key (TPM or Software)
+A 256-bit root key is created for each session, and purpose-specific keys are derived from it with HKDF-SHA256. If `tpm2-tools` is installed and working, the random bytes for the root key come from the TPM. Otherwise they come from the operating system and a warning is logged. In both cases the key is held in process memory.
 
-### Layer 3 — Key Distribution (Shamir's Secret Sharing)
-The encryption key is split into `n` shares requiring `k` shares to reconstruct (configurable, default 3-of-5). No single share reveals any information about the key.
+*Planned:* sealing the key inside the TPM, so that it never appears in memory.
 
-### Layer 4 — Differential Privacy (ε-DP Embeddings)
-Before any vector is stored or queried, Laplace-mechanism noise calibrated to sensitivity `Δf` and privacy budget `ε` is injected. A reconstructor cannot recover the original text from the noisy embedding.
+### Layer 2: Authenticated Encryption (AES-256-GCM)
+The module encrypts bytes, JSON and numpy arrays with a fresh nonce each time, and rejects data that has been tampered with. The pipeline creates the engine but doesn't encrypt anything with it yet. The index is never written to disk.
 
-### Layer 5 — Dynamic Obfuscation
-The masking engine classifies text into four sensitivity tiers (`PUBLIC → RESTRICTED`) and applies proportional transformations: entity redaction, pseudonymisation, tokenisation, and structural shuffle.
+*Planned:* encrypting the index once it is stored on disk.
 
-### Layer 6 — Zero-Knowledge Proof Verification
-Before any query leaves the machine, a SHA3-256 commitment proof verifies that the outgoing payload contains no PII. The proof is stored in the audit log without revealing the original data.
+### Layer 3: Key Splitting (Shamir's Secret Sharing)
+The module splits a 256-bit key into `n` shares and rebuilds it from any `k` of them (3 of 5 by default). The pipeline doesn't call it yet.
+
+*Planned:* splitting the key that protects the stored index.
+
+### Layer 4: Noisy Embeddings
+Each embedding is clipped to length 1, and Gaussian noise scaled by `ε` is added before it is indexed. The clean embedding is not kept. Laplace noise is available in the module, but the pipeline's embeddings always use Gaussian.
+
+This protects the index, not the prompt, because embeddings are never sent to the model. Treat `ε` as a noise setting and not as a formal privacy guarantee: the sensitivity bound still needs correcting, and noise added to queries isn't counted against the budget.
+
+### Layer 5: Dynamic Masking
+Text is scored by keywords and patterns into four tiers, and each tier masks more than the one before:
+
+| Tier | What is masked |
+|---|---|
+| `PUBLIC` | Nothing |
+| `INTERNAL` | Email addresses, IPv4 addresses |
+| `CONFIDENTIAL` | Also SSNs, IBANs, card numbers, phone numbers, currency amounts, names with a title such as "Dr Khan" |
+| `RESTRICTED` | Also dates, pairs of capitalised words such as "John Smith", numbers of five or more digits |
+
+Emails, phone numbers, IBANs and names are replaced with keyed pseudonyms, so the same value gets the same token within a session.
+
+### Layer 6: Pre-Send Check
+The finished prompt is scanned for seven patterns: SSN, IBAN, card number, email address, and the phrases "SSN", "passport number" and "date of birth". A match blocks the prompt. If nothing matches, a SHA3-256 commitment to the prompt is written to the audit log along with a hash of it.
+
+This is **not** a zero-knowledge proof, although the folder is named `zkp`. It records that the scan passed for a given prompt. It can't show that the scan missed nothing.
+
+*Planned:* a real proof system, such as Bulletproofs or PLONK.
 
 ---
 
-## 📊 Privacy Budget Guide
+## 📊 Noise and Search Quality
 
-| Use Case | Recommended ε | Protection Level |
-|---|---|---|
-| Medical records | 0.1 – 0.3 | Maximum (high noise) |
-| Legal documents | 0.3 – 0.8 | High |
-| Financial data | 0.5 – 1.0 | Medium-High |
-| Internal comms | 1.0 – 2.0 | Moderate |
-| Public documents | 2.0 – 5.0 | Light |
+Lower `ε` means more noise. The table shows how often the right passage came back in the top three out of 100, measured with this project's noise code:
 
-> **Lower ε = stronger privacy, lower utility. Tune based on your threat model.**
+| ε | Right passage in the top 3 |
+|---|---|
+| 0.1 to 5 | 3 to 4% (picking at random gives 3%) |
+| 10 | About 5% |
+| 20 | About 25% |
+| 30 | About 74% |
+| 50 | Almost 100% |
+
+So search doesn't work at the low values usually associated with strong privacy, and that includes the default of 1.0. At the values where search works, `ε` is too high to be a meaningful privacy guarantee. Adding noise to every coordinate of a 384-dimension vector swamps the signal, and solving that is an open problem for this project.
+
+The vectors were synthetic: random unit vectors with 384 dimensions, and queries with a cosine similarity of 0.8 to the right passage. Results with a real embedding model and real documents will differ and haven't been measured yet.
+
+<details>
+<summary>Script to reproduce the table</summary>
+
+Run it from the repository root. It takes a few seconds, and results move by a point or two with a different seed.
+
+```python
+import logging
+import numpy as np
+from src.privacy.dp_embeddings import DifferentialPrivacyEngine
+
+logging.disable(logging.CRITICAL)
+rng = np.random.default_rng(7)
+
+
+def unit(x):
+    return x / np.linalg.norm(x, axis=-1, keepdims=True)
+
+
+def top3_rate(eps, docs=100, dim=384, rounds=20, queries=50):
+    hits = 0
+    for _ in range(rounds):
+        clean = unit(rng.standard_normal((docs, dim)))
+        index = unit(DifferentialPrivacyEngine(epsilon=eps).privatise_batch(clean))
+        for target in rng.integers(0, docs, queries):
+            other = rng.standard_normal(dim)
+            other = unit(other - (other @ clean[target]) * clean[target])
+            query = 0.8 * clean[target] + 0.6 * other
+            # The pipeline gives queries twice the epsilon of documents
+            noisy = DifferentialPrivacyEngine(epsilon=2 * eps).privatise(query)
+            hits += target in np.argsort(-(index @ noisy))[:3]
+    return hits / (rounds * queries)
+
+
+for eps in (0.1, 0.5, 1, 5, 10, 20, 30, 50):
+    print(f"epsilon {eps:>5}: {top3_rate(eps):.1%}")
+```
+
+</details>
+
+---
+
+## 🚧 Known Limits
+
+- **Masking misses names.** Text with no trigger keywords is classed as `PUBLIC` and passes through unchanged, so "Meeting with John Smith on Tuesday" would be sent as written. Lower-case names and single first names are missed at every tier, and street addresses are only partly masked at best.
+- **The pre-send check doesn't look for names, phone numbers or addresses**, so it won't catch those misses.
+- **Some safe prompts are blocked.** The check matches the words "SSN" and "date of birth" even after the values have been masked.
+- **A session can take about 45,000 characters of text.** The noise budget runs out after 100 chunks, and ingestion then stops with an error.
+- **Audit commitments can't be opened later.** The random salt isn't saved, so an auditor can compare the logged prompt hash but can't verify the commitment itself.
+- **Patterns are mostly for US and European formats.** Identifiers such as Emirates ID or Aadhaar have no rule of their own, so they are masked only when they happen to look like a card or phone number.
+
+---
+
+## 🗺️ Planned Work
+
+- Named-entity recognition as a second masking pass
+- Formal privacy budget accounting across queries, using Opacus
+- ChromaDB or FAISS storage, encrypted with the AES-GCM module
+- Provenance log and Shamir key splitting wired into the pipeline
+- TPM key sealing through `tpm2-pytss`
+- A real zero-knowledge proof for the pre-send check
+- LlamaIndex for orchestration
 
 ---
 
 ## 🤝 Contributing
 
-This is an active research and implementation project. Contributions in the areas of ZKP scheme upgrades (Bulletproofs, SNARK integration), formal ε-δ DP proofs, and TPM vendor-specific adapters are especially welcome.
+Contributions are welcome, especially on the planned work above. See [CONTRIBUTING.md](CONTRIBUTING.md) to get started, and [SECURITY.md](SECURITY.md) to report a vulnerability privately.
 
 ## 👤 Developer Journey
 
@@ -183,10 +297,10 @@ This project is also part of a broader transition from telecom solution architec
 
 ## ⚠️ Disclaimer
 
-This project is for **research and educational purposes**. Cryptographic implementations should undergo professional security audit before use in production systems handling regulated data (HIPAA, GDPR, PCI-DSS).
+This project is for **research and educational purposes**. It needs the limits above fixed and an independent security audit before it handles regulated data (HIPAA, GDPR, PCI-DSS) or runs in production.
 
 ---
 
 ## 📜 License
 
-MIT License — see [LICENSE](LICENSE)
+MIT License. See [LICENSE](LICENSE).
