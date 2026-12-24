@@ -3,6 +3,8 @@ src/crypto/shamir_sss.py
 =========================
 Shamir's Secret Sharing (k-of-n threshold scheme) over GF(2^127 - 1).
 
+Status: built and tested as a module. The pipeline does not call it yet.
+
 Mathematical Foundation
 -----------------------
 A degree-(k-1) polynomial f(x) over GF(p) is constructed such that:
@@ -10,7 +12,8 @@ A degree-(k-1) polynomial f(x) over GF(p) is constructed such that:
   f(1), f(2), ..., f(n) are the shares
 
 Any k shares allow exact reconstruction via Lagrange interpolation.
-Any (k-1) or fewer shares reveal *zero information* about the secret.
+Any (k-1) or fewer share values reveal *zero information* about the secret.
+Each SecretShare object also carries share_id, a truncated hash of the secret.
 
 256-bit Secret Handling
 -----------------------
@@ -91,7 +94,7 @@ class SecretShare:
     value       : Share y-value in GF(prime)
     prime       : Field prime (must match all shares in a set)
     chunk_index : Which 126-bit chunk this share belongs to (0, 1, or 2)
-    share_id    : Opaque identifier linking shares of the same secret
+    share_id    : Truncated SHA-256 of the secret, linking shares of the same secret
     """
     index: int
     value: int
@@ -278,8 +281,8 @@ class ShamirSSS:
 
     def verify_shares(self, share_lists: List[List[SecretShare]]) -> bool:
         """
-        Verify share set consistency without revealing the secret.
-        All shares within a set must have the same share_id.
+        Check that all shares within a set have the same share_id.
+        This does not check that the share values are correct.
         """
         for ci, share_list in enumerate(share_lists):
             ids = {s.share_id for s in share_list}

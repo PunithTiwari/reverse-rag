@@ -1,21 +1,23 @@
 """
 src/provenance.py
 ==================
-Semantic Provenance Tracker — cryptographic audit trail for every
-transformation a document chunk undergoes in the pipeline.
+Semantic Provenance Tracker — hash-chained event log, designed to record the
+transformations a document chunk undergoes.
+
+Status: built as a module, with no tests yet. The pipeline does not call it yet.
 
 Why Provenance?
 ---------------
 In regulated environments (GDPR Art. 5, UAE PDPL, HIPAA §164.312),
 organisations must demonstrate *how* data was processed and *what*
-transformations were applied. Provenance satisfies that requirement
+transformations were applied. Provenance is meant to help with that
 without storing the original sensitive content.
 
 Every event is:
   1. Assigned a monotonic sequence number
   2. Linked to the previous event via a hash-chain (tamper-evident)
   3. Stored with a content hash, NOT the content itself
-  4. Written to an append-only log that can be exported as JSON-L
+  4. Kept in an in-memory log that can be exported as JSON-L
 
 Hash Chain
 ----------
@@ -23,7 +25,9 @@ Hash Chain
   event_1.chain_hash = SHA3-256(event_0.chain_hash || event_1_payload)
   event_N.chain_hash = SHA3-256(event_{N-1}.chain_hash || event_N_payload)
 
-Any insertion, deletion, or modification of an event breaks the chain.
+Changing, inserting or removing an event in the middle breaks the chain.
+The chain does not cover the metadata field, and it cannot show that events
+were removed from the end unless the head hash is kept somewhere else.
 Verification is O(N) with a single sequential pass.
 """
 
@@ -120,7 +124,7 @@ class ProvenanceEvent:
 
 class ProvenanceTracker:
     """
-    Append-only, hash-chained provenance log for pipeline events.
+    Hash-chained provenance log for pipeline events.
 
     Usage
     -----
@@ -200,7 +204,8 @@ class ProvenanceTracker:
     def verify_chain(self) -> bool:
         """
         Verify the integrity of the entire hash chain.
-        Returns True if chain is intact, False if any tampering is detected.
+        Returns True if the chain is intact, False if a link does not match.
+        Metadata changes and events removed from the end are not detected.
         """
         if not self._events:
             return True
@@ -248,7 +253,8 @@ class ProvenanceTracker:
         """
         Export all events as JSON Lines (one JSON object per line).
         Each line is an independent, parseable record.
-        Safe to persist — contains no PII, only hashes.
+        Content is stored as hashes only. Metadata is written as given, so
+        callers must keep PII out of it.
         """
         lines = [e.to_json_line() for e in self._events]
         jsonl = "\n".join(lines)

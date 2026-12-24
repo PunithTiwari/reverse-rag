@@ -7,7 +7,7 @@ from setuptools import setup, find_packages
 setup(
     name="reverse-rag",
     version="0.1.0",
-    description="Privacy-first, edge-executed RAG pipeline with DP, TPM, ZKP, and Shamir SSS",
+    description="Research prototype of a RAG pipeline that masks sensitive text locally before calling an LLM",
     author="Reverse-RAG Contributors",
     python_requires=">=3.10",
     packages=find_packages(exclude=["tests*", "docs*", "data*"]),

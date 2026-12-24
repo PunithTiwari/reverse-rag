@@ -118,7 +118,7 @@ reverse-rag/
 
 Audit logs are written to `data/audit/` in the folder you run from. In this repository that folder is gitignored.
 
-> The files in `docs/` and the architecture map describe the target design, and in places they go further than the code does. Where they differ, go by this README.
+> The files in `docs/` and the architecture map cover the target design as well as the current code. They mark which parts are planned.
 
 ---
 
@@ -264,7 +264,7 @@ for eps in (0.1, 0.5, 1, 5, 10, 20, 30, 50):
 
 ## 🚧 Known Limits
 
-- **Masking misses names.** Text with no trigger keywords is classed as `PUBLIC` and passes through unchanged, so "Meeting with John Smith on Tuesday" would be sent as written. Lower-case names and single first names are missed at every tier, and street addresses are only partly masked at best.
+- **Masking misses names.** Text with no trigger keywords is classed as `PUBLIC` and passes through unchanged, so "Meeting with John Smith on Tuesday" would be sent as written. Lower-case names and single first names are missed at every tier, a surname can slip through when another capitalised word comes before the name ("Patient John Smith"), and street addresses are only partly masked at best.
 - **The pre-send check doesn't look for names, phone numbers or addresses**, so it won't catch those misses.
 - **Some safe prompts are blocked.** The check matches the words "SSN" and "date of birth" even after the values have been masked.
 - **A session can take about 45,000 characters of text.** The noise budget runs out after 100 chunks, and ingestion then stops with an error.

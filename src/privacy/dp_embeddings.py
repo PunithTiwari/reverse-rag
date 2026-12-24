@@ -1,7 +1,10 @@
 """
 src/privacy/dp_embeddings.py
 =============================
-Differential Privacy mechanisms for embedding vectors.
+Differential privacy noise mechanisms for embedding vectors.
+
+Status: the noise is calibrated from the formulas below, but it is not yet a
+formal privacy guarantee. See Known Gaps.
 
 Privacy Model
 -------------
@@ -14,13 +17,20 @@ For a function f: D → R^d mapping a document to its embedding:
 
 Choice of Mechanism
 -------------------
-  Laplace  → pure ε-DP (no δ term), stronger guarantee, unbounded noise
-  Gaussian → (ε,δ)-DP, bounded by probability 1-δ, more practical for embeddings
+  Laplace  → pure ε-DP (no δ term) when scaled by L1 sensitivity
+  Gaussian → (ε,δ)-DP when scaled by L2 sensitivity, for ε < 1
 
 We default to Gaussian for embedding use because:
   1. Embeddings are unit-normalised (bounded sensitivity Δf ≤ 2)
-  2. (ε, δ)-DP with δ << 1/|corpus| is practically indistinguishable from pure DP
-  3. Gaussian noise preserves cosine similarity structure better in high dimensions
+  2. The Gaussian mechanism uses L2 sensitivity, which clipping bounds directly
+
+Known Gaps
+----------
+  - Two vectors in the unit ball can be 2 apart, but the code uses Δf = clip_norm = 1
+  - The Laplace noise uses the L2 clip bound, not the L1 sensitivity it needs
+  - The Gaussian formula is only proven for ε < 1, and higher values are accepted
+  - At ε from 0.1 to 5 the noise swamps a 384-dimension embedding, so search
+    does no better than chance (measured on synthetic vectors, see README)
 
 Reference
 ---------
@@ -97,7 +107,7 @@ class PrivacyBudget:
 
 class DifferentialPrivacyEngine:
     """
-    Applies calibrated noise to embedding vectors for (ε, δ)-DP.
+    Adds noise to embedding vectors. See Known Gaps in the module docstring.
 
     Usage
     -----
@@ -120,7 +130,7 @@ class DifferentialPrivacyEngine:
         epsilon    : Privacy budget per query (lower = more private, less utility)
         delta      : Failure probability for Gaussian mechanism (use 1/N² where N=dataset size)
         mechanism  : Laplace (pure ε-DP) or Gaussian ((ε,δ)-DP)
-        clip_norm  : L2 clip bound for sensitivity control (Δf ≤ clip_norm)
+        clip_norm  : L2 clip bound, also used as the sensitivity
         seed       : RNG seed for reproducibility (use None in production)
         """
         if epsilon <= 0:
@@ -147,8 +157,8 @@ class DifferentialPrivacyEngine:
         """
         Clip embedding to L2 ball of radius clip_norm.
 
-        This bounds the sensitivity Δf ≤ clip_norm, which is necessary
-        for calibrating the noise correctly.
+        The code then uses clip_norm as the sensitivity. Two clipped vectors
+        can be up to 2 * clip_norm apart, so this still needs correcting.
         """
         norm = np.linalg.norm(embedding)
         if norm > self.clip_norm:
@@ -171,10 +181,10 @@ class DifferentialPrivacyEngine:
         """
         Sample Gaussian noise calibrated to (ε, δ, sensitivity).
 
-        Sigma formula from Balle & Wang (2018) "Improving the Gaussian Mechanism":
+        Sigma formula from Dwork & Roth (2014), Appendix A:
           σ = sensitivity * √(2 ln(1.25/δ)) / ε
 
-        This is the standard calibration for (ε,δ)-DP with Gaussian mechanism.
+        This is the classic calibration for (ε,δ)-DP, proven for ε < 1.
         """
         sigma = sensitivity * math.sqrt(2 * math.log(1.25 / self.delta)) / self.epsilon
         noise = self._rng.normal(loc=0.0, scale=sigma, size=shape)
@@ -189,7 +199,7 @@ class DifferentialPrivacyEngine:
         sensitivity: Optional[float] = None,
     ) -> np.ndarray:
         """
-        Apply differential privacy noise to an embedding vector.
+        Add noise to an embedding vector.
 
         Steps:
         1. Clip to L2 ball (bound sensitivity)

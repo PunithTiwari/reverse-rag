@@ -4,7 +4,8 @@ src/privacy/embedding_engine.py
 Local embedding generation using sentence-transformers.
 
 All embedding computation happens on the local machine.
-No text content is sent to any external API during embedding.
+No text is sent to an external API during embedding. The model itself is
+downloaded from Hugging Face on first use.
 The DP noise layer is applied immediately after generation —
 the clean embedding never persists to disk.
 """
@@ -39,7 +40,7 @@ DEFAULT_MODEL = RECOMMENDED_MODELS["fast"]
 
 class EmbeddingEngine:
     """
-    Local embedding generation with integrated differential privacy.
+    Local embedding generation with noise added to each embedding.
 
     The privacy pipeline:
       text → [local model] → clean embedding → [DP noise] → noisy embedding → store
@@ -213,11 +214,12 @@ class EmbeddingEngine:
         """
         Embed a search query for retrieval.
 
-        Query embeddings use slightly less noise than document embeddings
+        Query embeddings use half the noise of document embeddings
         because the query itself is typically user-generated (lower sensitivity)
         and utility matters more for retrieval quality.
 
         Internally uses epsilon * 2 for queries (larger epsilon = less noise).
+        This noise is not counted against the document engine's budget.
         """
         self._load_model()
 

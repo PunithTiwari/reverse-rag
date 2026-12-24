@@ -1,5 +1,5 @@
 # ============================================================
-# Reverse-RAG: Extreme-Privacy RAG Pipeline
+# Reverse-RAG: Privacy-First RAG Pipeline (research prototype)
 # Requirements File
 # Python 3.10+
 # ============================================================
@@ -11,18 +11,18 @@ transformers>=4.38.0
 numpy>=1.26.0
 
 # ── Differential Privacy ─────────────────────────────────────
-opacus>=1.4.0                 # PyTorch DP training (Laplace/Gaussian accountant)
+opacus>=1.4.0                 # Planned: formal privacy budget accounting
 
 # ── Cryptography ─────────────────────────────────────────────
 cryptography>=42.0.0          # AES-GCM, HKDF, X25519
 pycparser>=2.21               # Required by cffi / cryptography
 
 # ── Vector Database ──────────────────────────────────────────
-chromadb>=0.4.22              # Primary local vector store
-faiss-cpu>=1.7.4              # Fallback / high-performance retrieval
+chromadb>=0.4.22              # Planned: local vector store
+faiss-cpu>=1.7.4              # Planned: alternative vector store
 
 # ── LLM Orchestration ────────────────────────────────────────
-llama-index>=0.10.0           # RAG orchestration framework
+llama-index>=0.10.0           # Planned: RAG orchestration
 llama-index-llms-ollama>=0.1.0
 llama-index-embeddings-huggingface>=0.2.0
 openai>=1.12.0                # Optional: OpenAI API adapter
@@ -35,21 +35,21 @@ pypdf>=4.1.0                  # PDF document ingestion
 python-docx>=1.1.0            # Word document ingestion
 
 # ── TPM / Hardware Security ──────────────────────────────────
-# tpm2-pytss>=2.2.0           # TPM2 Python bindings (Linux only — install manually)
+# tpm2-pytss>=2.2.0           # Planned: TPM2 Python bindings (Linux only, install manually)
 # Note: Install tpm2-tools OS package first:
 #   Ubuntu/Debian: sudo apt install tpm2-tools
 #   Fedora/RHEL:   sudo dnf install tpm2-tools
 #   macOS:         brew install tpm2-tools (limited support)
 
 # ── Logging / Observability ──────────────────────────────────
-structlog>=24.1.0             # Structured JSON logging
+structlog>=24.1.0             # Planned: structured JSON logging
 rich>=13.7.0                  # Terminal output formatting
 
 # ── Testing ──────────────────────────────────────────────────
 pytest>=8.0.0
 pytest-asyncio>=0.23.0
 pytest-cov>=4.1.0
-hypothesis>=6.98.0            # Property-based testing for DP guarantees
+hypothesis>=6.98.0            # Planned: property-based tests
 
 # ── Type Checking ────────────────────────────────────────────
 mypy>=1.8.0
